@@ -8,16 +8,16 @@
     pkgs = inputs.nixpkgs.legacyPackages.x86_64-linux;
     lib' = inputs.platonicLib.lib;
 
-    inherit (builtins) toJSON;
+    inherit (builtins) toJSON dirOf baseNameOf;
     inherit (pkgs) writeText runCommand;
-    inherit (lib.lists) head tail isList;
+    inherit (lib.lists) head tail isList toList;
     inherit (lib.strings) concatStrings concatStringsSep optionalString;
     inherit (lib.trivial) isBool boolToString;
-    inherit (lib.attrsets) mapAttrsToList mapAttrs hasAttr;
+    inherit (lib.attrsets) mapAttrsToList mapAttrs hasAttrByPath getAttrFromPath;
     inherit (lib'.strings) firstToUpper;
     inherit (lib'.attrsets) flatMapAttrs;
 
-    flakeHas = flake: n: o: optionalString (hasAttr n flake) o;
+    flakeHas = flake: n: o: optionalString (hasAttrByPath (toList n) flake) o;
     sonarValue = x: (
       if isBool x then boolToString
       else if isList x then concatStringsSep ","
@@ -35,17 +35,24 @@
       generateForgejoActions = mapAttrs (n: v: writeText "${n}.yaml" (toJSON v));
       generateFiles = flake: let
         given = flakeHas flake;
+        cpJSON = p: path: ''
+          cp ${writeText (baseNameOf path) (toJSON (getAttrFromPath p flake))} ${path}
+        '';
+        maybeWriteJSON = p: path: given p ''
+          mkdir -p ${dirOf path}
+          ${cpJSON p path}
+        '';
+        maybeWriteJSONs = p: path: given p ''
+          mkdir -p ${path}
+          ${concatStrings (mapAttrsToList (n: v: cpJSON (p ++ [n]) "${path}/${n}.yaml") (getAttrFromPath p flake))}
+        '';
       in runCommand "repo-files" {} ''
         mkdir -p $out
-        ${given "sonar" ''
-          cp ${generateSonarProperties flake.sonar} $out/sonar-project.properties
+        ${given [ "sonar" "project" ] ''
+          cp ${generateSonarProperties flake.sonar.project} $out/sonar-project.properties
         ''}
-        ${given "forgejoActions" ''
-          mkdir -p $out/.forgejo/workflows
-          ${concatStrings (mapAttrsToList (n: v: ''
-            cp ${v} $out/.forgejo/workflows/${n}.yaml
-          '') (generateForgejoActions flake.forgejoActions))}
-        ''}
+        ${maybeWriteJSONs [ "forgejo" "actions" ] "$out/.forgejo/workflows"}
+        ${maybeWriteJSON [ "gitlab" "ci" ] "$out/.gitlab-ci.yml"}
       '';
       hook = flake: let
         given = flakeHas flake;
@@ -55,11 +62,14 @@
         nix-store --realise ${files.drvPath}
         [[ -d .forgejo ]] && chmod -R u+w .forgejo
         cp -rT --no-preserve=mode ${files} .
-        ${given "sonar" ''
+        ${given [ "sonar" "project" ] ''
           git add sonar-project.properties
         ''}
-        ${given "forgejoActions" ''
+        ${given [ "forgejo" "actions" ] ''
           git add .forgejo/workflows
+        ''}
+        ${given [ "gitlab" "ci" ] ''
+          git add .gitlab-ci.yml
         ''}
       '';
     };
