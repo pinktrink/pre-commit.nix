@@ -10,11 +10,10 @@
 
     inherit (builtins) toJSON dirOf baseNameOf;
     inherit (pkgs) writeText runCommand;
-    inherit (lib.lists) head tail isList toList;
+    inherit (lib.lists) isList toList;
     inherit (lib.strings) concatStrings concatStringsSep optionalString;
     inherit (lib.trivial) isBool boolToString;
     inherit (lib.attrsets) mapAttrsToList mapAttrs hasAttrByPath getAttrFromPath;
-    inherit (lib'.strings) firstToUpper;
     inherit (lib'.attrsets) flatMapAttrs;
 
     flakeHas = flake: n: o: optionalString (hasAttrByPath (toList n) flake) o;
@@ -27,7 +26,7 @@
     lib = rec {
       generateSonarProperties = sonar: let
         flattened = mapAttrsToList (n: v: "sonar.${n}=${sonarValue v}") (flatMapAttrs (p: v: {
-          ${concatStrings ([ (head p) ] ++ map firstToUpper (tail p))} = v;
+          ${concatStringsSep "." p} = v;
         }) sonar);
       in writeText "sonar-project.properties" ''
         ${concatStringsSep "\n" flattened}
